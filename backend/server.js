@@ -932,6 +932,48 @@ app.post('/api/programs', authenticate, authorize('trainer', 'administrator'), a
   finally { conn.release(); }
 }));
 
+app.put('/api/programs/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const { title, description = '', goal = '', status = 'draft', course_ids = [] } = req.body;
+  if (!title || !String(title).trim()) throw fail(400, 'Program title is required.');
+  if (!['draft', 'published', 'archived'].includes(status)) throw fail(400, 'Invalid program status.');
+  if (!Array.isArray(course_ids)) throw fail(400, 'course_ids must be an array.');
+  const [existing] = await pool.execute('SELECT id, created_by, status FROM training_programs WHERE id = ?', [req.params.id]);
+  if (!existing.length) throw fail(404, 'Training program not found.');
+  if (req.user.role === 'trainer' && Number(existing[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can edit only your own training programs.');
+  const ids = [...new Set(course_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (req.user.role === 'trainer' && ids.length) {
+    const marks = ids.map(() => '?').join(',');
+    const [owned] = await pool.execute(`SELECT id FROM courses WHERE created_by = ? AND id IN (${marks})`, [req.user.id, ...ids]);
+    if (owned.length !== ids.length) throw fail(403, 'A trainer can add only their own courses to a program.');
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('UPDATE training_programs SET title = ?, description = ?, goal = ?, status = ? WHERE id = ?', [String(title).trim(), description, goal, status, req.params.id]);
+    await conn.execute('DELETE FROM program_courses WHERE program_id = ?', [req.params.id]);
+    for (const courseId of ids) await conn.execute('INSERT INTO program_courses (program_id, course_id) VALUES (?, ?)', [req.params.id, courseId]);
+    await conn.commit();
+    if (status === 'published' && existing[0].status !== 'published') await notifyEveryone('Training program published', `${String(title).trim()} is now available.`, 'Training', req.user.id);
+    res.json({ success: true });
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}));
+
+app.delete('/api/programs/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const [rows] = await pool.execute('SELECT id, created_by FROM training_programs WHERE id = ?', [req.params.id]);
+  if (!rows.length) throw fail(404, 'Training program not found.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can delete only your own training programs.');
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('DELETE FROM program_courses WHERE program_id = ?', [req.params.id]);
+    await conn.execute('DELETE FROM training_programs WHERE id = ?', [req.params.id]);
+    await conn.commit();
+    res.json({ success: true });
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}));
+
 app.get('/api/programs/:id/courses', authenticate, asyncRoute(async (req, res) => {
   const [programs] = await pool.execute('SELECT id, created_by, status FROM training_programs WHERE id = ?', [req.params.id]);
   if (!programs.length) throw fail(404, 'Training program not found.');
