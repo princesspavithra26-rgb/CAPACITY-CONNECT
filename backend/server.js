@@ -336,11 +336,13 @@ app.delete('/api/courses/:id', authenticate, authorize('trainer', 'administrator
 app.post('/api/courses/:id/enroll', authenticate, authorize('trainee'), asyncRoute(async (req, res) => {
   const [courses] = await pool.execute("SELECT id, max_learners FROM courses WHERE id = ? AND status = 'published'", [req.params.id]);
   if (!courses.length) throw fail(404, 'Published course not found.');
+  const [[existingEnrollment]] = await pool.execute('SELECT id FROM enrollments WHERE course_id = ? AND trainee_id = ?', [req.params.id, req.user.id]);
+  if (existingEnrollment) return res.json({ success: true, message: 'You are already enrolled in this course.' });
   if (courses[0].max_learners) {
     const [[count]] = await pool.execute('SELECT COUNT(*) AS total FROM enrollments WHERE course_id = ?', [req.params.id]);
-    if (count.total >= courses[0].max_learners) throw fail(409, 'This course has reached its learner limit.');
+    if (Number(count.total) >= Number(courses[0].max_learners)) throw fail(409, 'This course has reached its learner limit.');
   }
-  await pool.execute('INSERT INTO enrollments (course_id, trainee_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE course_id = course_id', [req.params.id, req.user.id]);
+  await pool.execute('INSERT INTO enrollments (course_id, trainee_id) VALUES (?, ?)', [req.params.id, req.user.id]);
   res.status(201).json({ success: true, message: 'You are enrolled in this course.' });
 }));
 
@@ -396,7 +398,7 @@ app.post('/api/modules', authenticate, authorize('trainer', 'administrator'), as
   if (!course_id || !title) throw fail(400, 'course_id and module title are required.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can add modules only to your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can add modules only to your own courses.');
   const [result] = await pool.execute('INSERT INTO course_modules (course_id, title, description, sort_order) VALUES (?, ?, ?, ?)', [course_id, title, description, Number(sort_order) || 1]);
   res.status(201).json({ success: true, moduleId: result.insertId });
 }));
@@ -540,7 +542,7 @@ app.post('/api/resources', authenticate, authorize('trainer', 'administrator'), 
   if (!['document', 'video', 'link', 'other'].includes(resource_type)) throw fail(400, 'Invalid resource type.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can add resources only to your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can add resources only to your own courses.');
   const [modules] = await pool.execute('SELECT id FROM course_modules WHERE id = ? AND course_id = ?', [module_id, course_id]);
   if (!modules.length) throw fail(400, 'Select a module that belongs to the chosen course.');
   const [result] = await pool.execute(
@@ -579,7 +581,7 @@ app.get('/api/resources/:id/file', authenticate, asyncRoute(async (req, res, nex
     const [access] = await pool.execute('SELECT id FROM enrollments WHERE course_id = ? AND trainee_id = ?', [rows[0].course_id, req.user.id]);
     if (!access.length) throw fail(403, 'Enroll in this course to access the resource.');
   }
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can access files only from your own courses.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can access files only from your own courses.');
   if (!String(rows[0].file_url).startsWith('/uploads/')) throw fail(400, 'This resource is an external URL, not an uploaded file.');
   const filename = path.basename(rows[0].file_url);
   res.sendFile(path.join(uploadDirectory, filename), (error) => { if (error && !res.headersSent) next(error); });
@@ -889,7 +891,7 @@ app.patch('/api/assessments/submissions/:submissionId/grade', authenticate, auth
   );
   if (!rows.length) throw fail(404, 'Submission not found.');
   if (Number(marks_obtained) > Number(rows[0].total_marks)) throw fail(400, 'Marks cannot exceed total marks.');
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can grade only submissions for your own courses.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can grade only submissions for your own courses.');
   await pool.execute(
     'UPDATE assessment_submissions SET marks_obtained = ?, feedback = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?',
     [marks_obtained, feedback, req.user.id, req.params.submissionId]
