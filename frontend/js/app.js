@@ -633,18 +633,24 @@
     try {
       const rows = (await api().get('/programs')).programs || [];
       const box = liveContainer(panel, 'cc-program-list');
-      box.innerHTML = rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet.</p>';
+      box.innerHTML = rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button><button class="btn" data-edit-program="${p.id}">Edit</button><button class="btn danger" data-delete-program="${p.id}">Delete</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet. Use Create Program to add the first one.</p>';
     } catch (error) { toast(error.message, 'error'); }
   }
 
-  async function openProgramModal() {
+  async function openProgramModal(program = null) {
     const courses = await loadCourses();
     if (!courses.length) { toast('Create at least one course before creating a training program.', 'warning'); return; }
-    showModal('Create training program', `${field('Program title', 'title', 'text', { required: true })}${field('Description', 'description', 'textarea')}${field('Development goal', 'goal', 'textarea')}${field('Status', 'status', 'select', { options: ['draft', 'published'].map((x) => ({ value: x, label: x })) })}<label class="cc-field">Courses included<select name="course_ids" multiple size=6>${selectOptions(courses, 'id', 'title')}</select><small>Hold Ctrl (Windows) to select more than one course.</small></label>`,
-      async (fd, overlay) => {
-        const selected = Array.from($('select[name="course_ids"]', overlay).selectedOptions).map((option) => Number(option.value));
-        return api().post('/programs', { title: fd.get('title'), description: fd.get('description'), goal: fd.get('goal'), status: fd.get('status'), course_ids: selected });
+    const selectedIds = new Set((program?.course_ids || []).map(Number));
+    const courseOptions = courses.map((c) => `<option value="${esc(c.id)}" ${selectedIds.has(Number(c.id)) ? 'selected' : ''}>${esc(c.title)}</option>`).join('');
+    const overlay = showModal(program ? 'Edit training program' : 'Create training program', `${field('Program title', 'title', 'text', { required: true, value: program?.title || '' })}${field('Description', 'description', 'textarea', { value: program?.description || '' })}${field('Development goal', 'goal', 'textarea', { value: program?.goal || '' })}${field('Status', 'status', 'select', { value: program?.status || 'draft', options: ['draft', 'published', 'archived'].map((x) => ({ value: x, label: x[0].toUpperCase() + x.slice(1) })) })}<label class="cc-field">Courses included<select name="course_ids" multiple size=6>${courseOptions}</select><small>Hold Ctrl (Windows) to select multiple courses. Only courses you can manage are listed.</small></label>`,
+      async (fd, modal) => {
+        const selected = Array.from($('select[name="course_ids"]', modal).selectedOptions).map((option) => Number(option.value));
+        const payload = { title: fd.get('title').trim(), description: fd.get('description'), goal: fd.get('goal'), status: fd.get('status'), course_ids: selected };
+        if (program) await api().put(`/programs/${program.id}`, payload);
+        else await api().post('/programs', payload);
+        await renderPrograms();
       });
+    return overlay;
   }
 
   async function renderNotifications() {
@@ -1000,9 +1006,28 @@
       try { await api().post(`/notifications/${target.dataset.readNotification}/read`, {}); await renderNotifications(); await refreshNotificationBadge(); }
       catch (error) { toast(error.message, 'error'); }
     }
+    if (target.dataset.editProgram) {
+      try {
+        const [programs, courseData] = await Promise.all([api().get('/programs'), api().get(`/programs/${target.dataset.editProgram}/courses`)]);
+        const program = (programs.programs || []).find((p) => Number(p.id) === Number(target.dataset.editProgram));
+        if (!program) throw new Error('Training program not found.');
+        program.course_ids = (courseData.courses || []).map((c) => c.id);
+        await openProgramModal(program);
+      } catch (error) { toast(error.message, 'error'); }
+      return;
+    }
+    if (target.dataset.deleteProgram) {
+      if (!confirm('Delete this training program? Its courses and learner records will not be deleted.')) return;
+      try { await api().delete(`/programs/${target.dataset.deleteProgram}`); toast('Training program deleted.'); await renderPrograms(); }
+      catch (error) { toast(error.message, 'error'); }
+      return;
+    }
     if (target.dataset.programCourses) {
-      const response = await api().get(`/programs/${target.dataset.programCourses}/courses`);
-      showModal('Program courses', `<div class="cc-readonly-list">${(response.courses || []).map((c) => `<p>${esc(c.title)} · ${esc(c.category || '')}</p>`).join('') || '<p>No courses linked.</p>'}</div>`, async () => {}, 'Close');
+      try {
+        const response = await api().get(`/programs/${target.dataset.programCourses}/courses`);
+        showModal('Program courses', `<div class="cc-readonly-list">${(response.courses || []).map((c) => `<p>${esc(c.title)} · ${esc(c.category || '')}</p>`).join('') || '<p>No courses linked.</p>'}</div>`, async () => {}, 'Close');
+      } catch (error) { toast(error.message, 'error'); }
+      return;
     }
   }
 
