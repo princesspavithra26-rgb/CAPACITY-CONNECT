@@ -625,7 +625,7 @@
       const unique = [...new Map(rows.map((r) => [r.trainee_id, r])).values()];
       const progressRows = rows.filter((r) => r.progress_percentage !== null && r.progress_percentage !== undefined);
       const averageProgress = progressRows.length ? progressRows.reduce((sum, r) => sum + Number(r.progress_percentage), 0) / progressRows.length : null;
-      const supportCount = unique.filter((trainee) => rows.filter((r) => Number(r.trainee_id) === Number(trainee.trainee_id)).some((r) => Number(r.progress_percentage || 0) < 40 || (Number(r.total_assessments) > 0 && Number(r.submitted_assessments) < Number(r.total_assessments)))).length;
+      const supportCount = unique.filter((trainee) => rows.filter((r) => Number(r.trainee_id) === Number(trainee.trainee_id)).some((r) => (r.progress_percentage !== null && r.progress_percentage !== undefined && Number(r.progress_percentage) < 40) || (Number(r.total_assessments) > 0 && Number(r.submitted_assessments) < Number(r.total_assessments)))).length;
       updateStats({ Trainees: unique.length, Active: unique.length, 'Average Progress': averageProgress === null ? '—' : `${averageProgress.toFixed(1)}%`, 'Need Support': supportCount });
       const box = liveContainer(panel, 'cc-trainee-tracker');
       box.innerHTML = `<label class="cc-field" style="max-width:360px">Search trainees<input type="search" class="cc-trainee-search" placeholder="Search name, email or course"></label><div class="cc-trainee-table"></div>`;
