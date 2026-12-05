@@ -590,7 +590,7 @@ app.get('/api/resources/:id/file', authenticate, asyncRoute(async (req, res, nex
 app.delete('/api/resources/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const [rows] = await pool.execute('SELECT r.id, r.file_url, c.created_by FROM resources r JOIN courses c ON c.id = r.course_id WHERE r.id = ?', [req.params.id]);
   if (!rows.length) throw fail(404, 'Resource not found.');
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can delete only your own course resources.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can delete only your own course resources.');
   await pool.execute('DELETE FROM resources WHERE id = ?', [req.params.id]);
   if (String(rows[0].file_url).startsWith('/uploads/')) fs.unlink(path.join(uploadDirectory, path.basename(rows[0].file_url)), () => {});
   res.json({ success: true, message: 'Resource deleted.' });
@@ -797,7 +797,7 @@ app.post('/api/assessments', authenticate, authorize('trainer', 'administrator')
   if (!Array.isArray(questions) || !questions.length) throw fail(400, 'Add at least one assessment question.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can create assessments only for your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can create assessments only for your own courses.');
   const [result] = await pool.execute(
     'INSERT INTO assessments (course_id, title, instructions, total_marks, due_date, questions_json, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [course_id, title, instructions, total_marks, due_date || null, JSON.stringify(questions), req.user.id]
