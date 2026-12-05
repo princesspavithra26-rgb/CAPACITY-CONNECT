@@ -176,7 +176,7 @@
           box.innerHTML = `<div class="grid3">${cardMarkup({ title: 'Courses Created', subtitle: 'Training courses owned by you', meta: s.coursesCreated })}${cardMarkup({ title: 'Enrolled Learners', subtitle: 'Trainees enrolled in your courses', meta: s.enrolledTrainees })}${cardMarkup({ title: 'Pending Reviews', subtitle: 'Assessment submissions awaiting grading', meta: s.pendingReviews })}${cardMarkup({ title: 'Completion Rate', subtitle: 'Average module completion across enrolled learners', meta: `${Number(s.completionRate || 0).toFixed(0)}%` })}</div>`;
         }
       } else {
-        updateStats({ Users: s.totalUsers, Courses: s.totalCourses, Programs: s.totalPrograms, Reports: s.totalAssessments });
+        updateStats({ Users: s.totalUsers, Courses: s.totalCourses, Programs: s.totalPrograms, Assessments: s.totalAssessments });
         const panel = findPrimaryPanel();
         if (panel) {
           const box = liveContainer(panel, 'cc-dashboard-content');
@@ -633,7 +633,7 @@
     try {
       const rows = (await api().get('/programs')).programs || [];
       const box = liveContainer(panel, 'cc-program-list');
-      box.innerHTML = rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button><button class="btn" data-edit-program="${p.id}">Edit</button><button class="btn danger" data-delete-program="${p.id}">Delete</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet. Use Create Program to add the first one.</p>';
+      box.innerHTML = `<div class="actions" style="margin-bottom:16px"><button class="btn primary" data-action="demo">Create Program</button></div>${rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button><button class="btn" data-edit-program="${p.id}">Edit</button><button class="btn" data-delete-program="${p.id}">Delete</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet.</p>'}`;
     } catch (error) { toast(error.message, 'error'); }
   }
 
