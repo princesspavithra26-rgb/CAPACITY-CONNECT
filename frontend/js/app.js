@@ -623,8 +623,20 @@
     try {
       const rows = (await api().get('/progress/courses')).progress || [];
       const unique = [...new Map(rows.map((r) => [r.trainee_id, r])).values()];
-      updateStats({ Trainees: unique.length, Active: unique.length, 'Average Progress': '—', 'Need Support': rows.filter((r) => Number(r.submitted_assessments) < Number(r.total_assessments)).length });
-      renderTable(panel, ['Trainee', 'Email', 'Course', 'Assessments submitted', 'Average marks'], rows.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_marks === null ? '—' : Number(r.average_marks).toFixed(1)}</td></tr>`));
+      const progressRows = rows.filter((r) => r.progress_percentage !== null && r.progress_percentage !== undefined);
+      const averageProgress = progressRows.length ? progressRows.reduce((sum, r) => sum + Number(r.progress_percentage), 0) / progressRows.length : null;
+      const supportCount = unique.filter((trainee) => rows.filter((r) => Number(r.trainee_id) === Number(trainee.trainee_id)).some((r) => Number(r.progress_percentage || 0) < 40 || (Number(r.total_assessments) > 0 && Number(r.submitted_assessments) < Number(r.total_assessments)))).length;
+      updateStats({ Trainees: unique.length, Active: unique.length, 'Average Progress': averageProgress === null ? '—' : `${averageProgress.toFixed(1)}%`, 'Need Support': supportCount });
+      const box = liveContainer(panel, 'cc-trainee-tracker');
+      box.innerHTML = `<label class="cc-field" style="max-width:360px">Search trainees<input type="search" class="cc-trainee-search" placeholder="Search name, email or course"></label><div class="cc-trainee-table"></div>`;
+      const table = $('.cc-trainee-table', box);
+      const draw = (query = '') => {
+        const q = query.trim().toLowerCase();
+        const filtered = rows.filter((r) => [r.trainee_name, r.trainee_email, r.course_title].some((v) => String(v || '').toLowerCase().includes(q)));
+        table.innerHTML = filtered.length ? `<table class="cc-data-table"><thead><tr><th>Trainee</th><th>Email</th><th>Course</th><th>Module progress</th><th>Assessments</th><th>Average marks</th></tr></thead><tbody>${filtered.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${r.progress_percentage == null ? 'No modules' : `${Number(r.completed_modules)}/${Number(r.total_modules)} (${Number(r.progress_percentage).toFixed(1)}%)`}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_marks == null ? '—' : Number(r.average_marks).toFixed(1)}</td></tr>`).join('')}</tbody></table>` : '<p class="cc-empty-note">No trainees match your search.</p>';
+      };
+      draw();
+      $('.cc-trainee-search', box).addEventListener('input', (event) => draw(event.target.value));
     } catch (error) { toast(error.message, 'error'); }
   }
 
