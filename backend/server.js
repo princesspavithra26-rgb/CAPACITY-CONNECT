@@ -1103,7 +1103,7 @@ app.get('/api/progress/courses', authenticate, authorize('trainer', 'administrat
                     c.id AS course_id, c.title AS course_title, e.enrolled_at,
                     COUNT(DISTINCT a.id) AS total_assessments,
                     COUNT(DISTINCT s.id) AS submitted_assessments,
-                    AVG(s.marks_obtained) AS average_marks,
+                    AVG(CASE WHEN s.marks_obtained IS NOT NULL AND a.total_marks > 0 THEN (s.marks_obtained / a.total_marks) * 100 END) AS average_score_percentage,
                     COALESCE(mt.total_modules, 0) AS total_modules,
                     COALESCE(mc.completed_modules, 0) AS completed_modules,
                     CASE WHEN COALESCE(mt.total_modules, 0) = 0 THEN NULL
