@@ -1122,6 +1122,34 @@ app.get('/api/progress/courses', authenticate, authorize('trainer', 'administrat
   sendRows(res, 'progress', rows);
 }));
 
+app.get('/api/reports/trainers', authenticate, authorize('administrator'), asyncRoute(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT u.id AS trainer_id, u.name AS trainer_name, u.email AS trainer_email,
+            COALESCE(c.course_count, 0) AS courses,
+            COALESCE(l.learner_count, 0) AS learners,
+            COALESCE(a.assessment_count, 0) AS assessments,
+            COALESCE(a.submission_count, 0) AS submissions,
+            a.average_score
+     FROM users u
+     LEFT JOIN (SELECT created_by, COUNT(*) AS course_count FROM courses GROUP BY created_by) c ON c.created_by = u.id
+     LEFT JOIN (
+       SELECT c.created_by, COUNT(DISTINCT e.trainee_id) AS learner_count
+       FROM courses c JOIN enrollments e ON e.course_id = c.id GROUP BY c.created_by
+     ) l ON l.created_by = u.id
+     LEFT JOIN (
+       SELECT c.created_by, COUNT(DISTINCT a.id) AS assessment_count,
+              COUNT(DISTINCT s.id) AS submission_count,
+              ROUND(AVG(CASE WHEN s.marks_obtained IS NOT NULL AND a.total_marks > 0
+                             THEN s.marks_obtained / a.total_marks * 100 END), 1) AS average_score
+       FROM courses c LEFT JOIN assessments a ON a.course_id = c.id
+       LEFT JOIN assessment_submissions s ON s.assessment_id = a.id
+       GROUP BY c.created_by
+     ) a ON a.created_by = u.id
+     WHERE u.role = 'trainer' ORDER BY learners DESC, courses DESC, u.name ASC`
+  );
+  res.json({ success: true, trainers: rows });
+}));
+
 app.get('/api/reports/trends', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const periods = {
     weekly: { format: '%x-W%v', interval: '8 WEEK' },
