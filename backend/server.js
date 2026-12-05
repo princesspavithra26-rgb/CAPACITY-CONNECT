@@ -914,7 +914,8 @@ app.post('/api/programs', authenticate, authorize('trainer', 'administrator'), a
   if (!title) throw fail(400, 'Program title is required.');
   if (!['draft', 'published', 'archived'].includes(status)) throw fail(400, 'Invalid program status.');
   if (!Array.isArray(course_ids)) throw fail(400, 'course_ids must be an array.');
-  const uniqueCourseIds = [...new Set(course_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (course_ids.some((id) => !Number.isInteger(Number(id)) || Number(id) <= 0)) throw fail(400, 'Every selected course must have a valid ID.');
+  const uniqueCourseIds = [...new Set(course_ids.map(Number))];
   if (req.user.role === 'trainer' && uniqueCourseIds.length) {
     const placeholders = uniqueCourseIds.map(() => '?').join(',');
     const [owned] = await pool.execute(`SELECT id FROM courses WHERE created_by = ? AND id IN (${placeholders})`, [req.user.id, ...uniqueCourseIds]);
@@ -937,10 +938,11 @@ app.put('/api/programs/:id', authenticate, authorize('trainer', 'administrator')
   if (!title || !String(title).trim()) throw fail(400, 'Program title is required.');
   if (!['draft', 'published', 'archived'].includes(status)) throw fail(400, 'Invalid program status.');
   if (!Array.isArray(course_ids)) throw fail(400, 'course_ids must be an array.');
+  if (course_ids.some((id) => !Number.isInteger(Number(id)) || Number(id) <= 0)) throw fail(400, 'Every selected course must have a valid ID.');
   const [existing] = await pool.execute('SELECT id, created_by, status FROM training_programs WHERE id = ?', [req.params.id]);
   if (!existing.length) throw fail(404, 'Training program not found.');
   if (req.user.role === 'trainer' && Number(existing[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can edit only your own training programs.');
-  const ids = [...new Set(course_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  const ids = [...new Set(course_ids.map(Number))];
   if (req.user.role === 'trainer' && ids.length) {
     const marks = ids.map(() => '?').join(',');
     const [owned] = await pool.execute(`SELECT id FROM courses WHERE created_by = ? AND id IN (${marks})`, [req.user.id, ...ids]);
@@ -981,7 +983,7 @@ app.get('/api/programs/:id/courses', authenticate, asyncRoute(async (req, res) =
   if (req.user.role === 'trainer' && programs[0].created_by !== req.user.id) throw fail(403, 'You can view only your own training programs.');
   const [rows] = await pool.execute(
     `SELECT c.id, c.title, c.description, c.category, c.status FROM program_courses pc
-     JOIN courses c ON c.id = pc.course_id WHERE pc.program_id = ? ORDER BY c.title`, [req.params.id]
+     JOIN courses c ON c.id = pc.course_id WHERE pc.program_id = ?${req.user.role === 'trainee' ? " AND c.status = 'published'" : ''} ORDER BY c.title`, [req.params.id]
   );
   sendRows(res, 'courses', rows);
 }));
