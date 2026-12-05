@@ -893,7 +893,20 @@
       };
       $('.cc-trend-period', box).addEventListener('change', (event) => drawTrends(event.target.value));
       await drawTrends('monthly');
-      const stats = $$('.stats .stat');
+      if (location.pathname.split('/').pop().toLowerCase() === 'admin-reports.html') {
+        const comparison = document.createElement('section');
+        comparison.className = 'panel';
+        comparison.style.marginTop = '20px';
+        comparison.innerHTML = '<div class="panel-head"><div><h2>Trainer performance comparison</h2><p>Metrics are aggregated from courses, enrollments and recorded assessment submissions.</p></div></div><div class="cc-trainer-comparison"><p class="cc-empty-note">Loading trainer metrics…</p></div>';
+        box.appendChild(comparison);
+        try {
+          const result = await api().get('/reports/trainers');
+          const trainers = result.trainers || [];
+          const target = $('.cc-trainer-comparison', comparison);
+          target.innerHTML = trainers.length ? `<div style="overflow-x:auto"><table class="cc-data-table"><thead><tr><th>Trainer</th><th>Courses</th><th>Unique learners</th><th>Assessments</th><th>Submissions</th><th>Average score</th></tr></thead><tbody>${trainers.map((t) => `<tr><td>${esc(t.trainer_name)}<br><small>${esc(t.trainer_email)}</small></td><td>${Number(t.courses)}</td><td>${Number(t.learners)}</td><td>${Number(t.assessments)}</td><td>${Number(t.submissions)}</td><td>${t.average_score == null ? '—' : `${Number(t.average_score).toFixed(1)}%`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="cc-empty-note">No trainer records are available yet.</p>';
+        } catch (error) { $('.cc-trainer-comparison', comparison).innerHTML = `<p class="cc-empty-note">${esc(error.message || 'Unable to load trainer metrics.')}</p>`; }
+      }
+      const stats = $('.stats .stat');
       stats.forEach((stat) => {
         const label = $('small', stat)?.textContent.trim().toLowerCase();
         const descriptions = {
