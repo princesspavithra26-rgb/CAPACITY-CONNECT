@@ -1103,13 +1103,21 @@ app.get('/api/progress/courses', authenticate, authorize('trainer', 'administrat
                     c.id AS course_id, c.title AS course_title, e.enrolled_at,
                     COUNT(DISTINCT a.id) AS total_assessments,
                     COUNT(DISTINCT s.id) AS submitted_assessments,
-                    AVG(s.marks_obtained) AS average_marks
+                    AVG(s.marks_obtained) AS average_marks,
+                    COALESCE(mt.total_modules, 0) AS total_modules,
+                    COALESCE(mc.completed_modules, 0) AS completed_modules,
+                    CASE WHEN COALESCE(mt.total_modules, 0) = 0 THEN NULL
+                         ELSE ROUND(COALESCE(mc.completed_modules, 0) / mt.total_modules * 100, 1) END AS progress_percentage
              FROM enrollments e JOIN users u ON u.id = e.trainee_id JOIN courses c ON c.id = e.course_id
              LEFT JOIN assessments a ON a.course_id = c.id
-             LEFT JOIN assessment_submissions s ON s.assessment_id = a.id AND s.trainee_id = u.id`;
+             LEFT JOIN assessment_submissions s ON s.assessment_id = a.id AND s.trainee_id = u.id
+             LEFT JOIN (SELECT course_id, COUNT(*) AS total_modules FROM course_modules GROUP BY course_id) mt ON mt.course_id = c.id
+             LEFT JOIN (SELECT cm.course_id, mc.trainee_id, COUNT(*) AS completed_modules
+                        FROM module_completions mc JOIN course_modules cm ON cm.id = mc.module_id
+                        GROUP BY cm.course_id, mc.trainee_id) mc ON mc.course_id = c.id AND mc.trainee_id = u.id`;
   const values = [];
   if (req.user.role === 'trainer') { sql += ' WHERE c.created_by = ?'; values.push(req.user.id); }
-  sql += ' GROUP BY u.id, u.name, u.email, c.id, c.title, e.enrolled_at ORDER BY c.title, u.name';
+  sql += ' GROUP BY u.id, u.name, u.email, c.id, c.title, e.enrolled_at, mt.total_modules, mc.completed_modules ORDER BY c.title, u.name';
   const [rows] = await pool.execute(sql, values);
   sendRows(res, 'progress', rows);
 }));
