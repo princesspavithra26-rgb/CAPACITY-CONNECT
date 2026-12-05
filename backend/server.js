@@ -1122,6 +1122,38 @@ app.get('/api/progress/courses', authenticate, authorize('trainer', 'administrat
   sendRows(res, 'progress', rows);
 }));
 
+app.get('/api/reports/trends', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const periods = {
+    weekly: { format: '%x-W%v', interval: '8 WEEK' },
+    monthly: { format: '%Y-%m', interval: '12 MONTH' },
+    yearly: { format: '%Y', interval: '5 YEAR' }
+  };
+  const period = periods[String(req.query.period || 'monthly').toLowerCase()] ? String(req.query.period || 'monthly').toLowerCase() : 'monthly';
+  const config = periods[period];
+  const isTrainer = req.user.role === 'trainer';
+  const scope = isTrainer ? ' AND c.created_by = ?' : '';
+  const args = isTrainer ? [req.user.id] : [];
+  const [enrollmentRows] = await pool.execute(
+    `SELECT DATE_FORMAT(e.enrolled_at, '${config.format}') AS label, COUNT(*) AS total
+     FROM enrollments e JOIN courses c ON c.id = e.course_id
+     WHERE e.enrolled_at >= DATE_SUB(CURRENT_DATE(), INTERVAL ${config.interval})${scope}
+     GROUP BY label ORDER BY MIN(e.enrolled_at)`, args
+  );
+  const [submissionRows] = await pool.execute(
+    `SELECT DATE_FORMAT(s.submitted_at, '${config.format}') AS label, COUNT(*) AS total
+     FROM assessment_submissions s JOIN assessments a ON a.id = s.assessment_id
+     JOIN courses c ON c.id = a.course_id
+     WHERE s.submitted_at >= DATE_SUB(CURRENT_DATE(), INTERVAL ${config.interval})${scope}
+     GROUP BY label ORDER BY MIN(s.submitted_at)`, args
+  );
+  const labels = [...new Set([...enrollmentRows, ...submissionRows].map((row) => row.label))].sort();
+  const enrollments = new Map(enrollmentRows.map((row) => [row.label, Number(row.total)]));
+  const submissions = new Map(submissionRows.map((row) => [row.label, Number(row.total)]));
+  res.json({ success: true, period, trends: labels.map((label) => ({
+    label, enrollments: enrollments.get(label) || 0, submissions: submissions.get(label) || 0
+  })) });
+}));
+
 app.get('/api/reports/summary', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const isTrainer = req.user.role === 'trainer';
   const courseWhere = isTrainer ? ' WHERE created_by = ?' : '';
