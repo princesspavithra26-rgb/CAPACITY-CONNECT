@@ -840,11 +840,14 @@ app.patch('/api/assessments/:id/answer-key', authenticate, authorize('trainer', 
 app.post('/api/assessments/:id/submit', authenticate, authorize('trainee'), asyncRoute(async (req, res) => {
   if (req.body.answers === undefined || typeof req.body.answers !== 'object') throw fail(400, 'Answers are required.');
   const [rows] = await pool.execute(
-    `SELECT a.id, a.questions_json, a.answer_key_json FROM assessments a
+    `SELECT a.id, a.questions_json, a.answer_key_json, a.due_date FROM assessments a
      JOIN enrollments e ON e.course_id = a.course_id
      WHERE a.id = ? AND e.trainee_id = ?`, [req.params.id, req.user.id]
   );
   if (!rows.length) throw fail(404, 'Assessment not found for your enrolled courses.');
+  if (rows[0].due_date && new Date(rows[0].due_date).getTime() < Date.now()) {
+    throw fail(400, 'The submission deadline for this assessment has passed.');
+  }
   const questions = parseJsonColumn(rows[0].questions_json, []);
   const answerKeys = parseJsonColumn(rows[0].answer_key_json, []);
   const autoCheck = evaluateAssessmentAnswers(questions, req.body.answers, answerKeys);
