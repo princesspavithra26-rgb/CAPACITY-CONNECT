@@ -305,7 +305,7 @@ app.post('/api/courses', authenticate, authorize('trainer', 'administrator'), as
 app.patch('/api/courses/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const [existing] = await pool.execute('SELECT id, created_by, status, title FROM courses WHERE id = ?', [req.params.id]);
   if (!existing.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && existing[0].created_by !== req.user.id) throw fail(403, 'You can update only your own courses.');
+  if (req.user.role === 'trainer' && Number(existing[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can update only your own courses.');
   const allowed = ['title', 'description', 'category', 'status', 'difficulty', 'duration', 'max_learners', 'objectives'];
   const sets = []; const values = [];
   for (const key of allowed) if (req.body[key] !== undefined) {
@@ -324,7 +324,7 @@ app.patch('/api/courses/:id', authenticate, authorize('trainer', 'administrator'
 app.delete('/api/courses/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const [rows] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [req.params.id]);
   if (!rows.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can delete only your own courses.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can delete only your own courses.');
   const [resources] = await pool.execute('SELECT file_url FROM resources WHERE course_id = ?', [req.params.id]);
   await pool.execute('DELETE FROM courses WHERE id = ?', [req.params.id]);
   resources.forEach((resource) => {
@@ -336,11 +336,13 @@ app.delete('/api/courses/:id', authenticate, authorize('trainer', 'administrator
 app.post('/api/courses/:id/enroll', authenticate, authorize('trainee'), asyncRoute(async (req, res) => {
   const [courses] = await pool.execute("SELECT id, max_learners FROM courses WHERE id = ? AND status = 'published'", [req.params.id]);
   if (!courses.length) throw fail(404, 'Published course not found.');
+  const [[existingEnrollment]] = await pool.execute('SELECT id FROM enrollments WHERE course_id = ? AND trainee_id = ?', [req.params.id, req.user.id]);
+  if (existingEnrollment) return res.json({ success: true, message: 'You are already enrolled in this course.' });
   if (courses[0].max_learners) {
     const [[count]] = await pool.execute('SELECT COUNT(*) AS total FROM enrollments WHERE course_id = ?', [req.params.id]);
-    if (count.total >= courses[0].max_learners) throw fail(409, 'This course has reached its learner limit.');
+    if (Number(count.total) >= Number(courses[0].max_learners)) throw fail(409, 'This course has reached its learner limit.');
   }
-  await pool.execute('INSERT INTO enrollments (course_id, trainee_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE course_id = course_id', [req.params.id, req.user.id]);
+  await pool.execute('INSERT INTO enrollments (course_id, trainee_id) VALUES (?, ?)', [req.params.id, req.user.id]);
   res.status(201).json({ success: true, message: 'You are enrolled in this course.' });
 }));
 
@@ -396,7 +398,7 @@ app.post('/api/modules', authenticate, authorize('trainer', 'administrator'), as
   if (!course_id || !title) throw fail(400, 'course_id and module title are required.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can add modules only to your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can add modules only to your own courses.');
   const [result] = await pool.execute('INSERT INTO course_modules (course_id, title, description, sort_order) VALUES (?, ?, ?, ?)', [course_id, title, description, Number(sort_order) || 1]);
   res.status(201).json({ success: true, moduleId: result.insertId });
 }));
@@ -407,7 +409,7 @@ app.put('/api/modules/course/:courseId', authenticate, authorize('trainer', 'adm
   if (modules.length > 40) throw fail(400, 'A course can contain up to 40 modules.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [req.params.courseId]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can update modules only for your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can update modules only for your own courses.');
 
   const titles = [...new Set(modules.map((item) => String(item).trim()).filter(Boolean))];
   const connection = await pool.getConnection();
@@ -508,7 +510,7 @@ app.post('/api/resources/upload', authenticate, authorize('trainer', 'administra
     throw fail(400, 'Invalid resource type.');
   }
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
-  if (!courses.length || (req.user.role === 'trainer' && courses[0].created_by !== req.user.id)) {
+  if (!courses.length || (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id))) {
     fs.unlink(path.join(uploadDirectory, req.file.filename), () => {});
     throw fail(courses.length ? 403 : 404, courses.length ? 'You can upload only to your own courses.' : 'Course not found.');
   }
@@ -540,7 +542,7 @@ app.post('/api/resources', authenticate, authorize('trainer', 'administrator'), 
   if (!['document', 'video', 'link', 'other'].includes(resource_type)) throw fail(400, 'Invalid resource type.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can add resources only to your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can add resources only to your own courses.');
   const [modules] = await pool.execute('SELECT id FROM course_modules WHERE id = ? AND course_id = ?', [module_id, course_id]);
   if (!modules.length) throw fail(400, 'Select a module that belongs to the chosen course.');
   const [result] = await pool.execute(
@@ -579,7 +581,7 @@ app.get('/api/resources/:id/file', authenticate, asyncRoute(async (req, res, nex
     const [access] = await pool.execute('SELECT id FROM enrollments WHERE course_id = ? AND trainee_id = ?', [rows[0].course_id, req.user.id]);
     if (!access.length) throw fail(403, 'Enroll in this course to access the resource.');
   }
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can access files only from your own courses.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can access files only from your own courses.');
   if (!String(rows[0].file_url).startsWith('/uploads/')) throw fail(400, 'This resource is an external URL, not an uploaded file.');
   const filename = path.basename(rows[0].file_url);
   res.sendFile(path.join(uploadDirectory, filename), (error) => { if (error && !res.headersSent) next(error); });
@@ -588,7 +590,7 @@ app.get('/api/resources/:id/file', authenticate, asyncRoute(async (req, res, nex
 app.delete('/api/resources/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
   const [rows] = await pool.execute('SELECT r.id, r.file_url, c.created_by FROM resources r JOIN courses c ON c.id = r.course_id WHERE r.id = ?', [req.params.id]);
   if (!rows.length) throw fail(404, 'Resource not found.');
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can delete only your own course resources.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can delete only your own course resources.');
   await pool.execute('DELETE FROM resources WHERE id = ?', [req.params.id]);
   if (String(rows[0].file_url).startsWith('/uploads/')) fs.unlink(path.join(uploadDirectory, path.basename(rows[0].file_url)), () => {});
   res.json({ success: true, message: 'Resource deleted.' });
@@ -671,7 +673,7 @@ app.put('/api/competencies/course/:courseId', authenticate, authorize('trainer',
   if (!Array.isArray(competencyIds)) throw fail(400, 'competencyIds must be an array.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [req.params.courseId]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can map competencies only to your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can map competencies only to your own courses.');
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -795,7 +797,7 @@ app.post('/api/assessments', authenticate, authorize('trainer', 'administrator')
   if (!Array.isArray(questions) || !questions.length) throw fail(400, 'Add at least one assessment question.');
   const [courses] = await pool.execute('SELECT id, created_by FROM courses WHERE id = ?', [course_id]);
   if (!courses.length) throw fail(404, 'Course not found.');
-  if (req.user.role === 'trainer' && courses[0].created_by !== req.user.id) throw fail(403, 'You can create assessments only for your own courses.');
+  if (req.user.role === 'trainer' && Number(courses[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can create assessments only for your own courses.');
   const [result] = await pool.execute(
     'INSERT INTO assessments (course_id, title, instructions, total_marks, due_date, questions_json, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [course_id, title, instructions, total_marks, due_date || null, JSON.stringify(questions), req.user.id]
@@ -840,11 +842,14 @@ app.patch('/api/assessments/:id/answer-key', authenticate, authorize('trainer', 
 app.post('/api/assessments/:id/submit', authenticate, authorize('trainee'), asyncRoute(async (req, res) => {
   if (req.body.answers === undefined || typeof req.body.answers !== 'object') throw fail(400, 'Answers are required.');
   const [rows] = await pool.execute(
-    `SELECT a.id, a.questions_json, a.answer_key_json FROM assessments a
+    `SELECT a.id, a.questions_json, a.answer_key_json, a.due_date FROM assessments a
      JOIN enrollments e ON e.course_id = a.course_id
      WHERE a.id = ? AND e.trainee_id = ?`, [req.params.id, req.user.id]
   );
   if (!rows.length) throw fail(404, 'Assessment not found for your enrolled courses.');
+  if (rows[0].due_date && new Date(rows[0].due_date).getTime() < Date.now()) {
+    throw fail(400, 'The submission deadline for this assessment has passed.');
+  }
   const questions = parseJsonColumn(rows[0].questions_json, []);
   const answerKeys = parseJsonColumn(rows[0].answer_key_json, []);
   const autoCheck = evaluateAssessmentAnswers(questions, req.body.answers, answerKeys);
@@ -886,7 +891,7 @@ app.patch('/api/assessments/submissions/:submissionId/grade', authenticate, auth
   );
   if (!rows.length) throw fail(404, 'Submission not found.');
   if (Number(marks_obtained) > Number(rows[0].total_marks)) throw fail(400, 'Marks cannot exceed total marks.');
-  if (req.user.role === 'trainer' && rows[0].created_by !== req.user.id) throw fail(403, 'You can grade only submissions for your own courses.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can grade only submissions for your own courses.');
   await pool.execute(
     'UPDATE assessment_submissions SET marks_obtained = ?, feedback = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?',
     [marks_obtained, feedback, req.user.id, req.params.submissionId]
@@ -914,7 +919,8 @@ app.post('/api/programs', authenticate, authorize('trainer', 'administrator'), a
   if (!title) throw fail(400, 'Program title is required.');
   if (!['draft', 'published', 'archived'].includes(status)) throw fail(400, 'Invalid program status.');
   if (!Array.isArray(course_ids)) throw fail(400, 'course_ids must be an array.');
-  const uniqueCourseIds = [...new Set(course_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (course_ids.some((id) => !Number.isInteger(Number(id)) || Number(id) <= 0)) throw fail(400, 'Every selected course must have a valid ID.');
+  const uniqueCourseIds = [...new Set(course_ids.map(Number))];
   if (req.user.role === 'trainer' && uniqueCourseIds.length) {
     const placeholders = uniqueCourseIds.map(() => '?').join(',');
     const [owned] = await pool.execute(`SELECT id FROM courses WHERE created_by = ? AND id IN (${placeholders})`, [req.user.id, ...uniqueCourseIds]);
@@ -932,14 +938,57 @@ app.post('/api/programs', authenticate, authorize('trainer', 'administrator'), a
   finally { conn.release(); }
 }));
 
+app.put('/api/programs/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const { title, description = '', goal = '', status = 'draft', course_ids = [] } = req.body;
+  if (!title || !String(title).trim()) throw fail(400, 'Program title is required.');
+  if (!['draft', 'published', 'archived'].includes(status)) throw fail(400, 'Invalid program status.');
+  if (!Array.isArray(course_ids)) throw fail(400, 'course_ids must be an array.');
+  if (course_ids.some((id) => !Number.isInteger(Number(id)) || Number(id) <= 0)) throw fail(400, 'Every selected course must have a valid ID.');
+  const [existing] = await pool.execute('SELECT id, created_by, status FROM training_programs WHERE id = ?', [req.params.id]);
+  if (!existing.length) throw fail(404, 'Training program not found.');
+  if (req.user.role === 'trainer' && Number(existing[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can edit only your own training programs.');
+  const ids = [...new Set(course_ids.map(Number))];
+  if (req.user.role === 'trainer' && ids.length) {
+    const marks = ids.map(() => '?').join(',');
+    const [owned] = await pool.execute(`SELECT id FROM courses WHERE created_by = ? AND id IN (${marks})`, [req.user.id, ...ids]);
+    if (owned.length !== ids.length) throw fail(403, 'A trainer can add only their own courses to a program.');
+  }
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('UPDATE training_programs SET title = ?, description = ?, goal = ?, status = ? WHERE id = ?', [String(title).trim(), description, goal, status, req.params.id]);
+    await conn.execute('DELETE FROM program_courses WHERE program_id = ?', [req.params.id]);
+    for (const courseId of ids) await conn.execute('INSERT INTO program_courses (program_id, course_id) VALUES (?, ?)', [req.params.id, courseId]);
+    await conn.commit();
+    if (status === 'published' && existing[0].status !== 'published') await notifyEveryone('Training program published', `${String(title).trim()} is now available.`, 'Training', req.user.id);
+    res.json({ success: true });
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}));
+
+app.delete('/api/programs/:id', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const [rows] = await pool.execute('SELECT id, created_by FROM training_programs WHERE id = ?', [req.params.id]);
+  if (!rows.length) throw fail(404, 'Training program not found.');
+  if (req.user.role === 'trainer' && Number(rows[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can delete only your own training programs.');
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('DELETE FROM program_courses WHERE program_id = ?', [req.params.id]);
+    await conn.execute('DELETE FROM training_programs WHERE id = ?', [req.params.id]);
+    await conn.commit();
+    res.json({ success: true });
+  } catch (error) { await conn.rollback(); throw error; }
+  finally { conn.release(); }
+}));
+
 app.get('/api/programs/:id/courses', authenticate, asyncRoute(async (req, res) => {
   const [programs] = await pool.execute('SELECT id, created_by, status FROM training_programs WHERE id = ?', [req.params.id]);
   if (!programs.length) throw fail(404, 'Training program not found.');
   if (req.user.role === 'trainee' && programs[0].status !== 'published') throw fail(404, 'Training program not found.');
-  if (req.user.role === 'trainer' && programs[0].created_by !== req.user.id) throw fail(403, 'You can view only your own training programs.');
+  if (req.user.role === 'trainer' && Number(programs[0].created_by) !== Number(req.user.id)) throw fail(403, 'You can view only your own training programs.');
   const [rows] = await pool.execute(
     `SELECT c.id, c.title, c.description, c.category, c.status FROM program_courses pc
-     JOIN courses c ON c.id = pc.course_id WHERE pc.program_id = ? ORDER BY c.title`, [req.params.id]
+     JOIN courses c ON c.id = pc.course_id WHERE pc.program_id = ?${req.user.role === 'trainee' ? " AND c.status = 'published'" : ''} ORDER BY c.title`, [req.params.id]
   );
   sendRows(res, 'courses', rows);
 }));
@@ -1061,15 +1110,83 @@ app.get('/api/progress/courses', authenticate, authorize('trainer', 'administrat
                     c.id AS course_id, c.title AS course_title, e.enrolled_at,
                     COUNT(DISTINCT a.id) AS total_assessments,
                     COUNT(DISTINCT s.id) AS submitted_assessments,
-                    AVG(s.marks_obtained) AS average_marks
+                    AVG(CASE WHEN s.marks_obtained IS NOT NULL AND a.total_marks > 0 THEN (s.marks_obtained / a.total_marks) * 100 END) AS average_score_percentage,
+                    COALESCE(mt.total_modules, 0) AS total_modules,
+                    COALESCE(mc.completed_modules, 0) AS completed_modules,
+                    CASE WHEN COALESCE(mt.total_modules, 0) = 0 THEN NULL
+                         ELSE ROUND(COALESCE(mc.completed_modules, 0) / mt.total_modules * 100, 1) END AS progress_percentage
              FROM enrollments e JOIN users u ON u.id = e.trainee_id JOIN courses c ON c.id = e.course_id
              LEFT JOIN assessments a ON a.course_id = c.id
-             LEFT JOIN assessment_submissions s ON s.assessment_id = a.id AND s.trainee_id = u.id`;
+             LEFT JOIN assessment_submissions s ON s.assessment_id = a.id AND s.trainee_id = u.id
+             LEFT JOIN (SELECT course_id, COUNT(*) AS total_modules FROM course_modules GROUP BY course_id) mt ON mt.course_id = c.id
+             LEFT JOIN (SELECT cm.course_id, mc.trainee_id, COUNT(*) AS completed_modules
+                        FROM module_completions mc JOIN course_modules cm ON cm.id = mc.module_id
+                        GROUP BY cm.course_id, mc.trainee_id) mc ON mc.course_id = c.id AND mc.trainee_id = u.id`;
   const values = [];
   if (req.user.role === 'trainer') { sql += ' WHERE c.created_by = ?'; values.push(req.user.id); }
-  sql += ' GROUP BY u.id, u.name, u.email, c.id, c.title, e.enrolled_at ORDER BY c.title, u.name';
+  sql += ' GROUP BY u.id, u.name, u.email, c.id, c.title, e.enrolled_at, mt.total_modules, mc.completed_modules ORDER BY c.title, u.name';
   const [rows] = await pool.execute(sql, values);
   sendRows(res, 'progress', rows);
+}));
+
+app.get('/api/reports/trainers', authenticate, authorize('administrator'), asyncRoute(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT u.id AS trainer_id, u.name AS trainer_name, u.email AS trainer_email,
+            COALESCE(c.course_count, 0) AS courses,
+            COALESCE(l.learner_count, 0) AS learners,
+            COALESCE(a.assessment_count, 0) AS assessments,
+            COALESCE(a.submission_count, 0) AS submissions,
+            a.average_score
+     FROM users u
+     LEFT JOIN (SELECT created_by, COUNT(*) AS course_count FROM courses GROUP BY created_by) c ON c.created_by = u.id
+     LEFT JOIN (
+       SELECT c.created_by, COUNT(DISTINCT e.trainee_id) AS learner_count
+       FROM courses c JOIN enrollments e ON e.course_id = c.id GROUP BY c.created_by
+     ) l ON l.created_by = u.id
+     LEFT JOIN (
+       SELECT c.created_by, COUNT(DISTINCT a.id) AS assessment_count,
+              COUNT(DISTINCT s.id) AS submission_count,
+              ROUND(AVG(CASE WHEN s.marks_obtained IS NOT NULL AND a.total_marks > 0
+                             THEN s.marks_obtained / a.total_marks * 100 END), 1) AS average_score
+       FROM courses c LEFT JOIN assessments a ON a.course_id = c.id
+       LEFT JOIN assessment_submissions s ON s.assessment_id = a.id
+       GROUP BY c.created_by
+     ) a ON a.created_by = u.id
+     WHERE u.role = 'trainer' ORDER BY learners DESC, courses DESC, u.name ASC`
+  );
+  res.json({ success: true, trainers: rows });
+}));
+
+app.get('/api/reports/trends', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {
+  const periods = {
+    weekly: { format: '%x-W%v', interval: '8 WEEK' },
+    monthly: { format: '%Y-%m', interval: '12 MONTH' },
+    yearly: { format: '%Y', interval: '5 YEAR' }
+  };
+  const period = periods[String(req.query.period || 'monthly').toLowerCase()] ? String(req.query.period || 'monthly').toLowerCase() : 'monthly';
+  const config = periods[period];
+  const isTrainer = req.user.role === 'trainer';
+  const scope = isTrainer ? ' AND c.created_by = ?' : '';
+  const args = isTrainer ? [req.user.id] : [];
+  const [enrollmentRows] = await pool.execute(
+    `SELECT DATE_FORMAT(e.enrolled_at, '${config.format}') AS label, COUNT(*) AS total
+     FROM enrollments e JOIN courses c ON c.id = e.course_id
+     WHERE e.enrolled_at >= DATE_SUB(CURRENT_DATE(), INTERVAL ${config.interval})${scope}
+     GROUP BY label ORDER BY MIN(e.enrolled_at)`, args
+  );
+  const [submissionRows] = await pool.execute(
+    `SELECT DATE_FORMAT(s.submitted_at, '${config.format}') AS label, COUNT(*) AS total
+     FROM assessment_submissions s JOIN assessments a ON a.id = s.assessment_id
+     JOIN courses c ON c.id = a.course_id
+     WHERE s.submitted_at >= DATE_SUB(CURRENT_DATE(), INTERVAL ${config.interval})${scope}
+     GROUP BY label ORDER BY MIN(s.submitted_at)`, args
+  );
+  const labels = [...new Set([...enrollmentRows, ...submissionRows].map((row) => row.label))].sort();
+  const enrollments = new Map(enrollmentRows.map((row) => [row.label, Number(row.total)]));
+  const submissions = new Map(submissionRows.map((row) => [row.label, Number(row.total)]));
+  res.json({ success: true, period, trends: labels.map((label) => ({
+    label, enrollments: enrollments.get(label) || 0, submissions: submissions.get(label) || 0
+  })) });
 }));
 
 app.get('/api/reports/summary', authenticate, authorize('trainer', 'administrator'), asyncRoute(async (req, res) => {

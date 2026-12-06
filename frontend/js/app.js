@@ -176,7 +176,7 @@
           box.innerHTML = `<div class="grid3">${cardMarkup({ title: 'Courses Created', subtitle: 'Training courses owned by you', meta: s.coursesCreated })}${cardMarkup({ title: 'Enrolled Learners', subtitle: 'Trainees enrolled in your courses', meta: s.enrolledTrainees })}${cardMarkup({ title: 'Pending Reviews', subtitle: 'Assessment submissions awaiting grading', meta: s.pendingReviews })}${cardMarkup({ title: 'Completion Rate', subtitle: 'Average module completion across enrolled learners', meta: `${Number(s.completionRate || 0).toFixed(0)}%` })}</div>`;
         }
       } else {
-        updateStats({ Users: s.totalUsers, Courses: s.totalCourses, Programs: s.totalPrograms, Reports: s.totalAssessments });
+        updateStats({ Users: s.totalUsers, Courses: s.totalCourses, Programs: s.totalPrograms, Assessments: s.totalAssessments });
         const panel = findPrimaryPanel();
         if (panel) {
           const box = liveContainer(panel, 'cc-dashboard-content');
@@ -613,7 +613,7 @@
         }
       } else {
         const rows = (await api().get('/progress/courses')).progress || [];
-        renderTable(panel, ['Trainee', 'Email', 'Course', 'Submissions', 'Average marks'], rows.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_marks === null ? '—' : Number(r.average_marks).toFixed(1)}</td></tr>`));
+        renderTable(panel, ['Trainee', 'Email', 'Course', 'Submissions', 'Average score (%)'], rows.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_score_percentage == null ? '—' : `${Number(r.average_score_percentage).toFixed(1)}%`}</td></tr>`));
       }
     } catch (error) { toast(error.message, 'error'); }
   }
@@ -623,8 +623,20 @@
     try {
       const rows = (await api().get('/progress/courses')).progress || [];
       const unique = [...new Map(rows.map((r) => [r.trainee_id, r])).values()];
-      updateStats({ Trainees: unique.length, Active: unique.length, 'Average Progress': '—', 'Need Support': rows.filter((r) => Number(r.submitted_assessments) < Number(r.total_assessments)).length });
-      renderTable(panel, ['Trainee', 'Email', 'Course', 'Assessments submitted', 'Average marks'], rows.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_marks === null ? '—' : Number(r.average_marks).toFixed(1)}</td></tr>`));
+      const progressRows = rows.filter((r) => r.progress_percentage !== null && r.progress_percentage !== undefined);
+      const averageProgress = progressRows.length ? progressRows.reduce((sum, r) => sum + Number(r.progress_percentage), 0) / progressRows.length : null;
+      const supportCount = unique.filter((trainee) => rows.filter((r) => Number(r.trainee_id) === Number(trainee.trainee_id)).some((r) => (r.progress_percentage !== null && r.progress_percentage !== undefined && Number(r.progress_percentage) < 40) || (Number(r.total_assessments) > 0 && Number(r.submitted_assessments) < Number(r.total_assessments)))).length;
+      updateStats({ Trainees: unique.length, Active: unique.length, 'Average Progress': averageProgress === null ? '—' : `${averageProgress.toFixed(1)}%`, 'Need Support': supportCount });
+      const box = liveContainer(panel, 'cc-trainee-tracker');
+      box.innerHTML = `<label class="cc-field" style="max-width:360px">Search trainees<input type="search" class="cc-trainee-search" placeholder="Search name, email or course"></label><div class="cc-trainee-table"></div>`;
+      const table = $('.cc-trainee-table', box);
+      const draw = (query = '') => {
+        const q = query.trim().toLowerCase();
+        const filtered = rows.filter((r) => [r.trainee_name, r.trainee_email, r.course_title].some((v) => String(v || '').toLowerCase().includes(q)));
+        table.innerHTML = filtered.length ? `<table class="cc-data-table"><thead><tr><th>Trainee</th><th>Email</th><th>Course</th><th>Module progress</th><th>Assessments</th><th>Average score (%)</th></tr></thead><tbody>${filtered.map((r) => `<tr><td>${esc(r.trainee_name)}</td><td>${esc(r.trainee_email)}</td><td>${esc(r.course_title)}</td><td>${r.progress_percentage == null ? 'No modules' : `${Number(r.completed_modules)}/${Number(r.total_modules)} (${Number(r.progress_percentage).toFixed(1)}%)`}</td><td>${esc(r.submitted_assessments)}/${esc(r.total_assessments)}</td><td>${r.average_score_percentage == null ? '—' : `${Number(r.average_score_percentage).toFixed(1)}%`}</td></tr>`).join('')}</tbody></table>` : '<p class="cc-empty-note">No trainees match your search.</p>';
+      };
+      draw();
+      $('.cc-trainee-search', box).addEventListener('input', (event) => draw(event.target.value));
     } catch (error) { toast(error.message, 'error'); }
   }
 
@@ -633,18 +645,24 @@
     try {
       const rows = (await api().get('/programs')).programs || [];
       const box = liveContainer(panel, 'cc-program-list');
-      box.innerHTML = rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet.</p>';
+      box.innerHTML = `<div class="actions" style="margin-bottom:16px"><button class="btn primary" data-action="demo">Create Program</button></div>${rows.length ? `<div class="grid3">${rows.map((p) => cardMarkup({ title: p.title, subtitle: p.description || p.goal || '', meta: `${p.status} · ${p.course_count} courses`, actions: `<button class="btn" data-program-courses="${p.id}">View courses</button><button class="btn" data-edit-program="${p.id}">Edit</button><button class="btn" data-delete-program="${p.id}">Delete</button>` })).join('')}</div>` : '<p class="cc-empty-note">No training programs have been created yet.</p>'}`;
     } catch (error) { toast(error.message, 'error'); }
   }
 
-  async function openProgramModal() {
+  async function openProgramModal(program = null) {
     const courses = await loadCourses();
     if (!courses.length) { toast('Create at least one course before creating a training program.', 'warning'); return; }
-    showModal('Create training program', `${field('Program title', 'title', 'text', { required: true })}${field('Description', 'description', 'textarea')}${field('Development goal', 'goal', 'textarea')}${field('Status', 'status', 'select', { options: ['draft', 'published'].map((x) => ({ value: x, label: x })) })}<label class="cc-field">Courses included<select name="course_ids" multiple size=6>${selectOptions(courses, 'id', 'title')}</select><small>Hold Ctrl (Windows) to select more than one course.</small></label>`,
-      async (fd, overlay) => {
-        const selected = Array.from($('select[name="course_ids"]', overlay).selectedOptions).map((option) => Number(option.value));
-        return api().post('/programs', { title: fd.get('title'), description: fd.get('description'), goal: fd.get('goal'), status: fd.get('status'), course_ids: selected });
+    const selectedIds = new Set((program?.course_ids || []).map(Number));
+    const courseOptions = courses.map((c) => `<option value="${esc(c.id)}" ${selectedIds.has(Number(c.id)) ? 'selected' : ''}>${esc(c.title)}</option>`).join('');
+    const overlay = showModal(program ? 'Edit training program' : 'Create training program', `${field('Program title', 'title', 'text', { required: true, value: program?.title || '' })}${field('Description', 'description', 'textarea', { value: program?.description || '' })}${field('Development goal', 'goal', 'textarea', { value: program?.goal || '' })}${field('Status', 'status', 'select', { value: program?.status || 'draft', options: ['draft', 'published', 'archived'].map((x) => ({ value: x, label: x[0].toUpperCase() + x.slice(1) })) })}<label class="cc-field">Courses included<select name="course_ids" multiple size=6>${courseOptions}</select><small>Hold Ctrl (Windows) to select multiple courses. Only courses you can manage are listed.</small></label>`,
+      async (fd, modal) => {
+        const selected = Array.from($('select[name="course_ids"]', modal).selectedOptions).map((option) => Number(option.value));
+        const payload = { title: fd.get('title').trim(), description: fd.get('description'), goal: fd.get('goal'), status: fd.get('status'), course_ids: selected };
+        if (program) await api().put(`/programs/${program.id}`, payload);
+        else await api().post('/programs', payload);
+        await renderPrograms();
       });
+    return overlay;
   }
 
   async function renderNotifications() {
@@ -862,8 +880,33 @@
         'Average Score': s.average_score == null ? '—' : Number(s.average_score).toFixed(1)
       });
       const box = liveContainer(panel, 'cc-report-summary');
-      box.innerHTML = `<div class="grid3">${cardMarkup({ title: 'Courses', subtitle: `${s.published ?? 0} published · ${s.courses ?? 0} total`, meta: s.courses ?? 0 })}${cardMarkup({ title: 'Training programs', subtitle: 'Programs created in the platform', meta: s.programs ?? 0 })}${cardMarkup({ title: 'Learners', subtitle: 'Unique enrolled learners', meta: s.learners ?? 0 })}${cardMarkup({ title: 'Assessments', subtitle: `${s.submissions ?? 0} learner submissions`, meta: s.assessments ?? 0 })}${cardMarkup({ title: 'Assessment average', subtitle: 'Average marks across reviewed submissions', meta: s.average_score == null ? '—' : Number(s.average_score).toFixed(1) })}${cardMarkup({ title: 'Competencies', subtitle: `${s.learners_assessed ?? 0} learners assessed · ${s.skill_gaps ?? 0} skill gaps`, meta: s.competencies ?? 0 })}</div>`;
-      const stats = $$('.stats .stat');
+      box.innerHTML = `<div class="grid3">${cardMarkup({ title: 'Courses', subtitle: `${s.published ?? 0} published · ${s.courses ?? 0} total`, meta: s.courses ?? 0 })}${cardMarkup({ title: 'Training programs', subtitle: 'Programs created in the platform', meta: s.programs ?? 0 })}${cardMarkup({ title: 'Learners', subtitle: 'Unique enrolled learners', meta: s.learners ?? 0 })}${cardMarkup({ title: 'Assessments', subtitle: `${s.submissions ?? 0} learner submissions`, meta: s.assessments ?? 0 })}${cardMarkup({ title: 'Assessment average', subtitle: 'Average score (%) across reviewed submissions', meta: s.average_score == null ? '—' : Number(s.average_score).toFixed(1) })}${cardMarkup({ title: 'Competencies', subtitle: `${s.learners_assessed ?? 0} learners assessed · ${s.skill_gaps ?? 0} skill gaps`, meta: s.competencies ?? 0 })}</div><section class="panel" style="margin-top:20px"><div class="panel-head"><div><h2>Learning activity trends</h2><p>Enrollment and assessment submissions from recorded activity.</p></div><label class="cc-field" style="max-width:170px">Time range<select class="cc-trend-period"><option value="weekly">Weekly · 8 weeks</option><option value="monthly" selected>Monthly · 12 months</option><option value="yearly">Yearly · 5 years</option></select></label></div><div class="cc-trend-chart" aria-live="polite"><p class="cc-empty-note">Loading activity trends…</p></div><div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px"><span>🟦 Enrollments</span><span>🟩 Assessment submissions</span></div></section>`;
+      const trendChart = $('.cc-trend-chart', box);
+      const drawTrends = async (period) => {
+        trendChart.innerHTML = '<p class="cc-empty-note">Loading activity trends…</p>';
+        try {
+          const result = await api().get(`/reports/trends${api().qs({ period })}`);
+          const points = result.trends || [];
+          const max = Math.max(1, ...points.flatMap((p) => [Number(p.enrollments), Number(p.submissions)]));
+          trendChart.innerHTML = points.length ? `<div style="display:grid;grid-template-columns:repeat(${points.length},minmax(34px,1fr));gap:8px;align-items:end;min-height:190px;overflow-x:auto;padding:12px 4px"><div style="display:contents">${points.map((p) => `<div style="display:flex;flex-direction:column;justify-content:end;align-items:center;gap:5px;min-width:34px"><div style="display:flex;align-items:end;gap:3px;height:145px;width:100%;justify-content:center"><span title="Enrollments: ${Number(p.enrollments)}" style="width:42%;height:${Math.max(2,Number(p.enrollments)/max*100)}%;background:#3984d6;border-radius:4px 4px 0 0"></span><span title="Submissions: ${Number(p.submissions)}" style="width:42%;height:${Math.max(2,Number(p.submissions)/max*100)}%;background:#3a9b75;border-radius:4px 4px 0 0"></span></div><small style="font-size:10px;white-space:nowrap">${esc(p.label)}</small></div>`).join('')}</div></div>` : '<p class="cc-empty-note">No enrollment or assessment activity in this time range.</p>';
+        } catch (error) { trendChart.innerHTML = `<p class="cc-empty-note">${esc(error.message || 'Unable to load trends.')}</p>`; }
+      };
+      $('.cc-trend-period', box).addEventListener('change', (event) => drawTrends(event.target.value));
+      await drawTrends('monthly');
+      if (location.pathname.split('/').pop().toLowerCase() === 'admin-reports.html') {
+        const comparison = document.createElement('section');
+        comparison.className = 'panel';
+        comparison.style.marginTop = '20px';
+        comparison.innerHTML = '<div class="panel-head"><div><h2>Trainer performance comparison</h2><p>Metrics are aggregated from courses, enrollments and recorded assessment submissions.</p></div></div><div class="cc-trainer-comparison"><p class="cc-empty-note">Loading trainer metrics…</p></div>';
+        box.appendChild(comparison);
+        try {
+          const result = await api().get('/reports/trainers');
+          const trainers = result.trainers || [];
+          const target = $('.cc-trainer-comparison', comparison);
+          target.innerHTML = trainers.length ? `<div style="overflow-x:auto"><table class="cc-data-table"><thead><tr><th>Trainer</th><th>Courses</th><th>Unique learners</th><th>Assessments</th><th>Submissions</th><th>Average score</th></tr></thead><tbody>${trainers.map((t) => `<tr><td>${esc(t.trainer_name)}<br><small>${esc(t.trainer_email)}</small></td><td>${Number(t.courses)}</td><td>${Number(t.learners)}</td><td>${Number(t.assessments)}</td><td>${Number(t.submissions)}</td><td>${t.average_score == null ? '—' : `${Number(t.average_score).toFixed(1)}%`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="cc-empty-note">No trainer records are available yet.</p>';
+        } catch (error) { $('.cc-trainer-comparison', comparison).innerHTML = `<p class="cc-empty-note">${esc(error.message || 'Unable to load trainer metrics.')}</p>`; }
+      }
+      const stats = $('.stats .stat');
       stats.forEach((stat) => {
         const label = $('small', stat)?.textContent.trim().toLowerCase();
         const descriptions = {
@@ -1000,9 +1043,28 @@
       try { await api().post(`/notifications/${target.dataset.readNotification}/read`, {}); await renderNotifications(); await refreshNotificationBadge(); }
       catch (error) { toast(error.message, 'error'); }
     }
+    if (target.dataset.editProgram) {
+      try {
+        const [programs, courseData] = await Promise.all([api().get('/programs'), api().get(`/programs/${target.dataset.editProgram}/courses`)]);
+        const program = (programs.programs || []).find((p) => Number(p.id) === Number(target.dataset.editProgram));
+        if (!program) throw new Error('Training program not found.');
+        program.course_ids = (courseData.courses || []).map((c) => c.id);
+        await openProgramModal(program);
+      } catch (error) { toast(error.message, 'error'); }
+      return;
+    }
+    if (target.dataset.deleteProgram) {
+      if (!confirm('Delete this training program? Its courses and learner records will not be deleted.')) return;
+      try { await api().delete(`/programs/${target.dataset.deleteProgram}`); toast('Training program deleted.'); await renderPrograms(); }
+      catch (error) { toast(error.message, 'error'); }
+      return;
+    }
     if (target.dataset.programCourses) {
-      const response = await api().get(`/programs/${target.dataset.programCourses}/courses`);
-      showModal('Program courses', `<div class="cc-readonly-list">${(response.courses || []).map((c) => `<p>${esc(c.title)} · ${esc(c.category || '')}</p>`).join('') || '<p>No courses linked.</p>'}</div>`, async () => {}, 'Close');
+      try {
+        const response = await api().get(`/programs/${target.dataset.programCourses}/courses`);
+        showModal('Program courses', `<div class="cc-readonly-list">${(response.courses || []).map((c) => `<p>${esc(c.title)} · ${esc(c.category || '')}</p>`).join('') || '<p>No courses linked.</p>'}</div>`, async () => {}, 'Close');
+      } catch (error) { toast(error.message, 'error'); }
+      return;
     }
   }
 
